@@ -1,0 +1,316 @@
+
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>WebLLM Snack Chat</title>
+  <style>
+    *{box-sizing:border-box}
+    body{margin:8px;font:14px/1.35 Arial, Helvetica, sans-serif;background:#f2f2f2;color:#000}
+    .wrap{max-width:980px;margin:0 auto}
+    .top{display:block}
+    .box{border:1px solid #cfcfcf;background:#fff;padding:8px;margin:0 0 8px 0}
+    label{display:block;font-size:12px;color:#333;margin:0 0 4px 0}
+    input, select, textarea, button{width:100%;border:1px solid #999;border-radius:0;background:#fff;color:#000;padding:6px;outline:none}
+    textarea{resize:vertical;min-height:58px}
+    button{background:#e6e6e6;cursor:pointer}
+    button:disabled{opacity:.6;cursor:not-allowed}
+    .row{display:flex;gap:6px}
+    .row > *{flex:1}
+    .tiny{font-size:12px;color:#333}
+    .prog{margin-top:6px}
+    progress{width:100%}
+    .mid{margin-top:8px}
+    .chat{border:1px solid #999;background:#fff;padding:8px;height:52vh;overflow:auto}
+    .m{border-bottom:1px dotted #cfcfcf;padding:6px 0;margin:0}
+    .m b{font-weight:700;color:#000}
+    .m pre{margin:4px 0 0;white-space:pre-wrap;word-wrap:break-word}
+    .foot{border:1px solid #cfcfcf;background:#fff;padding:8px;margin-top:8px}
+    .btns{display:flex;gap:6px;flex-wrap:wrap}
+    .btns button{width:auto;min-width:120px}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="top">
+      <div class="box">
+        <label>Model picker thing</label>
+        <input id="mush" placeholder="filter models..." />
+        <div style="height:10px"></div>
+        <select id="tub"></select>
+        <div class="prog">
+          <progress id="goose" value="0" max="1"></progress>
+        </div>
+        <div class="tiny" id="glorp" style="margin-top:6px">not loaded</div>
+        <div class="btns" style="margin-top:10px">
+          <button id="zap">load / swap</button>
+          <button id="boop">reset chat</button>
+        </div>
+      </div>
+
+      <div class="box">
+        <label>System vibe</label>
+        <textarea id="vibe">You are a helpful AI assistant.</textarea>
+        <div style="height:10px"></div>
+        <div class="row">
+          <div>
+            <label>temp</label>
+            <input id="spice" type="number" min="0" max="2" step="0.05" value="0.7" />
+          </div>
+          <div>
+            <label>top_p</label>
+            <input id="puff" type="number" min="0" max="1" step="0.05" value="0.9" />
+          </div>
+          <div>
+            <label>max</label>
+            <input id="cap" type="number" min="1" step="1" value="256" />
+          </div>
+        </div>
+        <div class="tiny" id="nug" style="margin-top:10px"></div>
+      </div>
+    </div>
+
+    <div class="mid">
+      <div class="chat" id="scribble"></div>
+
+      <div class="foot">
+        <label>Say a thing</label>
+        <textarea id="blip" placeholder="type a message and hit send..."></textarea>
+        <div style="height:10px"></div>
+        <div class="btns">
+          <button id="send">send</button>
+          <button id="wipe">clear log</button>
+        </div>
+        <div class="tiny" style="margin-top:10px">
+          Note: WebGPU usually needs https or http://localhost (file:// won't work in many browsers).
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as webllm from "https://esm.run/@mlc-ai/web-llm";
+
+    const $ = (q) => document.querySelector(q);
+
+    const tub = $("#tub");
+    const mush = $("#mush");
+    const zap = $("#zap");
+    const boop = $("#boop");
+    const vibe = $("#vibe");
+    const spice = $("#spice");
+    const puff = $("#puff");
+    const cap = $("#cap");
+    const goose = $("#goose");
+    const glorp = $("#glorp");
+    const nug = $("#nug");
+    const scribble = $("#scribble");
+    const blip = $("#blip");
+    const send = $("#send");
+    const wipe = $("#wipe");
+
+    let bloop = null;
+    let pickle = [];
+    let bonk = false;
+
+    const sniff = () => {
+      const has = ("gpu" in navigator) && !!navigator.gpu;
+      const sec = !!window.isSecureContext;
+      const where = String(location.href || "");
+      return { has, sec, where };
+    };
+
+    const y = (txt) => {
+      const d = document.createElement("div");
+      d.className = "m";
+      d.innerHTML = `<b>snack</b><pre>${esc(txt)}</pre>`;
+      scribble.appendChild(d);
+      scribble.scrollTop = scribble.scrollHeight;
+    };
+
+    const plop = (who, txt) => {
+      const d = document.createElement("div");
+      d.className = "m";
+      d.innerHTML = `<b>${esc(who)}</b><pre></pre>`;
+      d.querySelector("pre").textContent = txt;
+      scribble.appendChild(d);
+      scribble.scrollTop = scribble.scrollHeight;
+      return d.querySelector("pre");
+    };
+
+    const esc = (s) => ("" + s)
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#39;");
+
+    const gogo = (on) => {
+      bonk = on;
+      zap.disabled = on;
+      send.disabled = on;
+      boop.disabled = on;
+      tub.disabled = on;
+      mush.disabled = on;
+    };
+
+    const nop = () => {
+      goose.value = 0;
+      glorp.textContent = "not loaded";
+      bloop = null;
+    };
+
+    const pick = () => {
+      const t = (mush.value || "").trim().toLowerCase();
+      const nacho = (webllm.prebuiltAppConfig?.model_list || []).slice();
+      nacho.sort((a,b) => (a.model_id || "").localeCompare(b.model_id || ""));
+      const yum = nacho.filter(m => (m.model_id || "").toLowerCase().includes(t));
+      tub.innerHTML = "";
+      for (const m of yum) {
+        const o = document.createElement("option");
+        o.value = m.model_id;
+        o.textContent = m.model_id;
+        tub.appendChild(o);
+      }
+      const keep = localStorage.getItem("lol_model") || "";
+      if (keep && [...tub.options].some(o => o.value === keep)) tub.value = keep;
+      const s = sniff();
+      nug.textContent = `models: ${yum.length} / ${nacho.length} | webgpu: ${s.has ? "yes" : "no"} | secure: ${s.sec ? "yes" : "no"}`;
+    };
+
+    const slurpNum = (el, def) => {
+      const v = Number(el.value);
+      return Number.isFinite(v) ? v : def;
+    };
+
+    const brew = async (id) => {
+      const s = sniff();
+      if (!s.has) {
+        throw new Error(
+          "WebGPU not found.\n" +
+          `url: ${s.where}\n` +
+          `secure: ${s.sec}\n` +
+          `navigator.gpu: ${("gpu" in navigator) ? "present" : "missing"}\n\n` +
+          "Try:\n" +
+          "- open http://localhost:8000 (not 0.0.0.0)\n" +
+          "- avoid file://\n" +
+          "- chromium://flags enable WebGPU, restart\n" +
+          "- Settings: Use hardware acceleration\n"
+        );
+      }
+
+      goose.value = 0;
+      glorp.textContent = `loading: ${id}`;
+
+      const yap = (r) => {
+        goose.value = Math.max(0, Math.min(1, r?.progress ?? 0));
+        glorp.textContent = r?.text ? `${id} :: ${r.text}` : `loading: ${id}`;
+      };
+
+      if (!bloop) bloop = new webllm.MLCEngine({ initProgressCallback: yap });
+      else {
+        try { bloop.setInitProgressCallback?.(yap); } catch {}
+      }
+
+      await bloop.reload(id);
+
+      goose.value = 1;
+      glorp.textContent = `ready: ${id}`;
+      localStorage.setItem("lol_model", id);
+    };
+
+    const bonbon = async () => {
+      const id = tub.value;
+      if (!id) return;
+      gogo(true);
+      try {
+        await brew(id);
+      } catch (e) {
+        y(String(e?.message || e));
+        nop();
+      } finally {
+        gogo(false);
+      }
+    };
+
+    const squawk = async () => {
+      const txt = (blip.value || "").trim();
+      if (!txt) return;
+      if (!bloop) {
+        y("pick a model and hit load first");
+        return;
+      }
+      if (bonk) return;
+
+      blip.value = "";
+
+      gogo(true);
+      try {
+        const sys = (vibe.value || "").trim();
+        const temp = slurpNum(spice, 0.7);
+        const top_p = slurpNum(puff, 0.9);
+        const max_tokens = Math.max(1, Math.floor(slurpNum(cap, 256)));
+
+        pickle = pickle.filter(m => m.role !== "system");
+        if (sys) pickle.unshift({ role: "system", content: sys });
+
+        pickle.push({ role: "user", content: txt });
+        plop("user", txt);
+
+        const slob = plop("assistant", "");
+
+        const chunks = await bloop.chat.completions.create({
+          messages: pickle,
+          temperature: temp,
+          top_p,
+          max_tokens,
+          stream: true,
+        });
+
+        let goo = "";
+        for await (const c of chunks) {
+          const bit = c?.choices?.[0]?.delta?.content || "";
+          if (bit) {
+            goo += bit;
+            slob.textContent = goo;
+            scribble.scrollTop = scribble.scrollHeight;
+          }
+        }
+
+        pickle.push({ role: "assistant", content: goo || "" });
+      } catch (e) {
+        y(String(e?.message || e));
+      } finally {
+        gogo(false);
+      }
+    };
+
+    const yeet = () => {
+      scribble.innerHTML = "";
+    };
+
+    const reboot = async () => {
+      pickle = [];
+      yeet();
+      try { await bloop?.resetChat?.(); } catch {}
+      y("chat reset");
+    };
+
+    pick();
+
+    mush.addEventListener("input", pick);
+    zap.addEventListener("click", bonbon);
+    boop.addEventListener("click", reboot);
+    send.addEventListener("click", squawk);
+    wipe.addEventListener("click", yeet);
+
+    blip.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) squawk();
+    });
+
+    y("Hello, AI!\n\n1) Pick a model.\n2) Hit load / swap.\n3) Send a message.\n\nCtrl+Enter (or Cmd+Enter) sends.");
+  </script>
+</body>
+</html>
